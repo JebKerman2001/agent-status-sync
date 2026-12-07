@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-status-sync"
+version = "0.1.0"
+description = "Fast Antigravity hook tracker, tmpfs status reader, and optional K104 numpad sink."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+k104 = ["thunderobot-k104-rgb>=0.1.0"]
+
+[project.scripts]
+agent-status-sync = "agent_status_sync.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["agent_status_sync*"]
