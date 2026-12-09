@@ -1,0 +1,15 @@
+[package]
+name = "agent-status-sync"
+version = "0.2.0"
+edition = "2021"
+description = "Fast Antigravity hook tracker, tmpfs status reader, and optional K104 numpad sink."
+
+[features]
+default = ["k104"]
+k104 = ["dep:thunderobot-k104-rgb"]
+
+[dependencies]
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thunderobot-k104-rgb = { git = "https://github.com/JebKerman2001/thunderobot-k104-rgb", optional = true }
