@@ -39,7 +39,12 @@ fn parse_param_billions(model: &str) -> Option<f64> {
 
 pub fn classify_ollama_state(model: &str, offload: &str) -> &'static str {
     let lower = model.to_ascii_lowercase();
-    if lower.contains("embed") || lower.contains("rerank") {
+    if lower.contains("embed")
+        || lower.contains("rerank")
+        || lower.contains("decision")
+        || lower.contains("systemone")
+        || lower.starts_with("kev-")
+    {
         return "ollama_util";
     }
     if offload.trim().eq_ignore_ascii_case("ram") {

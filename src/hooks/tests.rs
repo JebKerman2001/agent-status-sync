@@ -14,6 +14,7 @@ fn temp_dir(name: &str) -> PathBuf {
 fn classify_ollama_states() {
     assert_eq!(classify_ollama_state("embed-gemma", "auto"), "ollama_util");
     assert_eq!(classify_ollama_state("rerank-bge", "ram"), "ollama_util");
+    assert_eq!(classify_ollama_state("kev-4b", "auto"), "ollama_util");
     assert_eq!(classify_ollama_state("qwen3.5-4b", "ram"), "ollama_ram");
     assert_eq!(classify_ollama_state("qwen3.8-27b", "auto"), "ollama_heavy");
     assert_eq!(classify_ollama_state("gemma4-12b", "auto"), "ollama_fast");
@@ -33,7 +34,7 @@ fn embed_rerank_and_decide_hooks() {
         serde_json::from_str(&fs::read_to_string(dir.join("conv-u.json")).unwrap()).unwrap();
     assert_eq!(data.active_tools["e1"].state, "ollama_util");
     assert_eq!(data.active_tools["r1"].state, "ollama_util");
-    assert_eq!(data.active_tools["d1"].state, "ollama_fast");
+    assert_eq!(data.active_tools["d1"].state, "ollama_util");
 
     for id in ["e1", "r1", "d1"] {
         let post = format!(r#"{{"conversationId":"conv-u","toolCall":{{"id":"{id}","name":"call_mcp_tool","args":{{}}}},"toolResult":{{"text":"ok"}}}}"#);

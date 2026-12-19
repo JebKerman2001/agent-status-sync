@@ -134,7 +134,7 @@ pub fn run_hook(hook_arg: &str, raw_in: &str, status_dir: Option<&Path>, now: Op
                         "running".to_string()
                     };
                 }
-                Some(t @ ("ollama_embed" | "ollama_rerank")) => {
+                Some(t @ ("ollama_embed" | "ollama_rerank" | "ollama_decide")) => {
                     let key = if ext.tool_call_id.is_empty() {
                         let m = if ext.model.is_empty() { "default" } else { &ext.model };
                         format!("{t}:{m}")
@@ -153,7 +153,7 @@ pub fn run_hook(hook_arg: &str, raw_in: &str, status_dir: Option<&Path>, now: Op
                     );
                     state = "running".to_string();
                 }
-                Some(t @ ("ollama_run" | "ollama_summarize" | "ollama_decide")) => {
+                Some(t @ ("ollama_run" | "ollama_summarize")) => {
                     let tool_state = classify_ollama_state(&ext.model, &ext.offload).to_string();
                     let key = if ext.tool_call_id.is_empty() {
                         let m = if ext.model.is_empty() { "default" } else { &ext.model };

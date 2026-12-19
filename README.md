@@ -3,7 +3,7 @@
 Native Rust Antigravity hook tracker (`--hook`), tmpfs conversation status reader (`/tmp/agy_status/*.json`), and optional Thunderobot K104 numpad indicator sink.
 
 ## Components
-- `agent_status_sync::hooks`: Fast `--hook` CLI handler (~1ms cold start). Tracks `PreInvocation`, `PostInvocation`, `PreToolUse`, `PostToolUse`, `Stop`, MCP `local-ollama` calls (`ollama_run`, `ollama_summarize`, `ollama_batch`, `ollama_decide`, `ollama_embed`/`ollama_rerank` as `ollama_util`), and `"Error:"` tool results with `flock` locking and atomic rename.
+- `agent_status_sync::hooks`: Fast `--hook` CLI handler (~1ms cold start). Tracks `PreInvocation`, `PostInvocation`, `PreToolUse`, `PostToolUse`, `Stop`, MCP `local-ollama` calls (`ollama_run`, `ollama_summarize`, `ollama_batch`, `ollama_embed`/`ollama_rerank`/`ollama_decide` as `ollama_util`), and `"Error:"` tool results with `flock` locking and atomic rename.
 - `agent_status_sync::reader`: `AgentStatusReader` with `(mtime, size)` caching over `/tmp/agy_status/*.json`.
 - `agent_status_sync::k104_sink` (optional `k104` feature): `K104StatusSink` mapping cloud agent buckets (`neon`, `argon_carbon`, `helium`, `hydrogen` fallback) and sticky local inference slots (`local_keys` + `local_util_keys`) onto K104 numpad keys via `thunderobot-k104-rgb`.
 
