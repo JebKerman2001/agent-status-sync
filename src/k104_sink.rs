@@ -9,10 +9,11 @@ use crate::reader::ConvRecord;
 
 pub fn state_priority(state: &str) -> u8 {
     match state {
-        "error" => 7,
-        "waiting" => 6,
-        "ollama_heavy" => 5,
-        "ollama_fast" => 4,
+        "error" => 8,
+        "waiting" => 7,
+        "ollama_heavy" => 6,
+        "ollama_fast" => 5,
+        "ollama_util" => 4,
         "ollama_ram" => 3,
         "running" => 2,
         "done" => 1,
@@ -27,6 +28,7 @@ pub fn kb_state_color(state: &str) -> Option<Rgb> {
         "error" | "local_error" => Some((255, 0, 0)),
         "done" | "local_done" => Some((0, 255, 60)),
         "ollama_ram" => Some((0, 255, 220)),
+        "ollama_util" => Some((255, 230, 0)),
         "ollama_fast" => Some((180, 0, 255)),
         "ollama_heavy" => Some((255, 0, 220)),
         _ => None,
@@ -160,6 +162,9 @@ impl K104StatusSink {
         }
         if m.contains("neon") || m.contains("pro") || m.contains("orchestrator") {
             return "neon";
+        }
+        if m.contains("helium") || m.contains("hydrogen") || m.contains("flash") {
+            return "hydrogen";
         }
         "hydrogen"
     }
@@ -485,5 +490,31 @@ mod tests {
         let frame2 = sink.build_frame(&[], Some(101.0), &local, true);
         assert_eq!(frame2[key_slot("num1").unwrap()], (255, 255, 255));
         assert_eq!(frame2[key_slot("num2").unwrap()], kb_state_color("ollama_heavy").unwrap());
+    }
+
+    #[test]
+    fn gemini_model_buckets_and_ollama_util_color() {
+        assert_eq!(K104StatusSink::classify_cloud_bucket("gemini-helium-medium"), "hydrogen");
+        assert_eq!(K104StatusSink::classify_cloud_bucket("Gemini Helium (High)"), "hydrogen");
+        assert_eq!(K104StatusSink::classify_cloud_bucket("gemini-4-hydrogen-high"), "hydrogen");
+        assert_eq!(K104StatusSink::classify_cloud_bucket("gemini-4-neon-xhigh"), "neon");
+        assert_eq!(K104StatusSink::classify_cloud_bucket("Orchestrator (Neon)"), "neon");
+        assert_eq!(K104StatusSink::classify_cloud_bucket("gemini-4-carbon-high"), "argon_carbon");
+        assert_eq!(K104StatusSink::classify_cloud_bucket("Orchestrator (Carbon)"), "argon_carbon");
+
+        let mut sink = K104StatusSink::new(K104StatusConfig::default(), AgentsConfig::default());
+        let records = vec![ConvRecord {
+            id: "h1".into(),
+            state: "running".into(),
+            ts: 200.0,
+            model: "gemini-helium-medium".into(),
+            active_tools: BTreeMap::new(),
+        }];
+        let mut local = BTreeMap::new();
+        local.insert("embed-slot".into(), "ollama_util".into());
+
+        let frame = sink.build_frame(&records, Some(200.0), &local, true);
+        assert_eq!(frame[key_slot("numlock").unwrap()], kb_state_color("running").unwrap());
+        assert_eq!(frame[key_slot("num1").unwrap()], (255, 230, 0));
     }
 }

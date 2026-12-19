@@ -13,7 +13,7 @@ pub const STALE_AGENT_TIMEOUT: f64 = 45.0;
 pub const OLLAMA_STALE_TIMEOUT: f64 = 390.0;
 
 pub fn is_ollama_state(state: &str) -> bool {
-    matches!(state, "ollama_ram" | "ollama_fast" | "ollama_heavy")
+    matches!(state, "ollama_ram" | "ollama_fast" | "ollama_heavy" | "ollama_util")
 }
 
 pub fn is_ollama_done_state(state: &str) -> bool {
@@ -83,6 +83,10 @@ fn parse_param_billions(model: &str) -> Option<f64> {
 }
 
 pub fn classify_ollama_state(model: &str, offload: &str) -> &'static str {
+    let lower = model.to_ascii_lowercase();
+    if lower.contains("embed") || lower.contains("rerank") {
+        return "ollama_util";
+    }
     if offload.trim().eq_ignore_ascii_case("ram") {
         return "ollama_ram";
     }
@@ -314,7 +318,26 @@ pub fn run_hook(hook_arg: &str, raw_in: &str, status_dir: Option<&Path>, now: Op
                         "running".to_string()
                     };
                 }
-                Some(t @ ("ollama_run" | "ollama_summarize")) => {
+                Some(t @ ("ollama_embed" | "ollama_rerank")) => {
+                    let key = if ext.tool_call_id.is_empty() {
+                        let m = if ext.model.is_empty() { "default" } else { &ext.model };
+                        format!("{t}:{m}")
+                    } else {
+                        ext.tool_call_id.clone()
+                    };
+                    active_tools.insert(
+                        key,
+                        ToolInfo {
+                            state: "ollama_util".to_string(),
+                            ts: now_ts,
+                            model: ext.model,
+                            priority: ext.priority,
+                            offload: ext.offload,
+                        },
+                    );
+                    state = "running".to_string();
+                }
+                Some(t @ ("ollama_run" | "ollama_summarize" | "ollama_decide")) => {
                     let tool_state = classify_ollama_state(&ext.model, &ext.offload).to_string();
                     let key = if ext.tool_call_id.is_empty() {
                         let m = if ext.model.is_empty() { "default" } else { &ext.model };
@@ -445,7 +468,10 @@ pub fn run_hook(hook_arg: &str, raw_in: &str, status_dir: Option<&Path>, now: Op
                 for k in matching {
                     finish_key(&mut active_tools, &k);
                 }
-            } else if let Some(t @ ("ollama_run" | "ollama_summarize")) = ext.tool.as_deref() {
+            } else if let Some(
+                t @ ("ollama_run" | "ollama_summarize" | "ollama_decide" | "ollama_embed" | "ollama_rerank"),
+            ) = ext.tool.as_deref()
+            {
                 let m = if ext.model.is_empty() { "default" } else { &ext.model };
                 let k = format!("{t}:{m}");
                 if active_tools.contains_key(&k) {
@@ -530,9 +556,39 @@ mod tests {
 
     #[test]
     fn classify_ollama_states() {
+        assert_eq!(classify_ollama_state("embed-gemma", "auto"), "ollama_util");
+        assert_eq!(classify_ollama_state("rerank-bge", "ram"), "ollama_util");
         assert_eq!(classify_ollama_state("qwen3.5-4b", "ram"), "ollama_ram");
         assert_eq!(classify_ollama_state("qwen3.8-27b", "auto"), "ollama_heavy");
         assert_eq!(classify_ollama_state("gemma4-12b", "auto"), "ollama_fast");
+    }
+
+    #[test]
+    fn embed_rerank_and_decide_hooks() {
+        let dir = temp_dir("util");
+        let embed_pre = r#"{"conversationId":"conv-u","modelName":"gemini-helium-medium","toolCall":{"id":"e1","name":"call_mcp_tool","args":{"ServerName":"local-ollama","ToolName":"ollama_embed","Arguments":{"model":"embed-gemma"}}}}"#;
+        run_hook("pre_tool", embed_pre, Some(&dir), Some(3000.0));
+        let rerank_pre = r#"{"conversationId":"conv-u","toolCall":{"id":"r1","name":"mcp_local-ollama_ollama_rerank","args":{"model":"rerank-bge"}}}"#;
+        run_hook("pre_tool", rerank_pre, Some(&dir), Some(3001.0));
+        let decide_pre = r#"{"conversationId":"conv-u","toolCall":{"id":"d1","name":"mcp_local-ollama_ollama_decide","args":{"model":"qwen3.5-4b"}}}"#;
+        run_hook("pre_tool", decide_pre, Some(&dir), Some(3002.0));
+
+        let data: ConvStatusFile =
+            serde_json::from_str(&fs::read_to_string(dir.join("conv-u.json")).unwrap()).unwrap();
+        assert_eq!(data.active_tools["e1"].state, "ollama_util");
+        assert_eq!(data.active_tools["r1"].state, "ollama_util");
+        assert_eq!(data.active_tools["d1"].state, "ollama_fast");
+
+        for id in ["e1", "r1", "d1"] {
+            let post = format!(r#"{{"conversationId":"conv-u","toolCall":{{"id":"{id}","name":"call_mcp_tool","args":{{}}}},"toolResult":{{"text":"ok"}}}}"#);
+            run_hook("post_tool", &post, Some(&dir), Some(3003.0));
+        }
+        let data: ConvStatusFile =
+            serde_json::from_str(&fs::read_to_string(dir.join("conv-u.json")).unwrap()).unwrap();
+        assert_eq!(data.active_tools["e1"].state, "local_done");
+        assert_eq!(data.active_tools["r1"].state, "local_done");
+        assert_eq!(data.active_tools["d1"].state, "local_done");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
