@@ -36,8 +36,8 @@ pub(super) fn classify_cloud_bucket(model_name: &str) -> &'static str {
     if m.contains("neon") || m.contains("pro") || m.contains("orchestrator") {
         return "neon";
     }
-    if m.contains("helium") || m.contains("hydrogen") || m.contains("flash") {
-        return "hydrogen";
+    if m.contains("helium") {
+        return "helium";
     }
     "hydrogen"
 }
@@ -70,8 +70,10 @@ pub struct K104StatusConfig {
     pub refresh_interval_sec: f64,
     pub neon_keys: Vec<String>,
     pub argon_carbon_keys: Vec<String>,
+    pub helium_keys: Vec<String>,
     pub hydrogen_keys: Vec<String>,
     pub local_keys: Vec<String>,
+    pub local_util_keys: Vec<String>,
 }
 
 impl Default for K104StatusConfig {
@@ -82,11 +84,13 @@ impl Default for K104StatusConfig {
             refresh_interval_sec: 3.0,
             neon_keys: vec!["num+".into(), "numenter".into()],
             argon_carbon_keys: vec!["num0".into()],
-            hydrogen_keys: vec!["numlock".into(), "num/".into(), "num*".into(), "num-".into()],
+            helium_keys: vec!["numlock".into(), "num/".into(), "num*".into()],
+            hydrogen_keys: vec!["num-".into()],
             local_keys: vec![
-                "num1".into(), "num2".into(), "num3".into(), "num4".into(), "num5".into(),
-                "num6".into(), "num7".into(), "num8".into(), "num9".into(), "num.".into(),
+                "num7".into(), "num8".into(), "num9".into(), "num4".into(), "num5".into(),
+                "num6".into(), "num1".into(), "num2".into(), "num3".into(),
             ],
+            local_util_keys: vec!["num.".into()],
         }
     }
 }

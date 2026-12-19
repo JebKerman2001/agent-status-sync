@@ -30,9 +30,12 @@ pub struct K104StatusSink {
     base_frame: [Rgb; 126],
     neon_slots: Vec<usize>,
     argon_carbon_slots: Vec<usize>,
+    helium_slots: Vec<usize>,
     hydrogen_slots: Vec<usize>,
     local_slots: Vec<usize>,
     local_slot_owner: Vec<Option<String>>,
+    local_util_slots: Vec<usize>,
+    local_util_slot_owner: Vec<Option<String>>,
 }
 
 impl K104StatusSink {
@@ -47,9 +50,12 @@ impl K104StatusSink {
             base_frame: [(255, 255, 255); 126],
             neon_slots: Vec::new(),
             argon_carbon_slots: Vec::new(),
+            helium_slots: Vec::new(),
             hydrogen_slots: Vec::new(),
             local_slots: Vec::new(),
             local_slot_owner: Vec::new(),
+            local_util_slots: Vec::new(),
+            local_util_slot_owner: Vec::new(),
         };
         sink.rebuild_slot_maps();
         sink
@@ -64,6 +70,12 @@ impl K104StatusSink {
             .iter()
             .filter_map(|k| key_slot(k))
             .collect();
+        self.helium_slots = self
+            .kb_cfg
+            .helium_keys
+            .iter()
+            .filter_map(|k| key_slot(k))
+            .collect();
         self.hydrogen_slots = self
             .kb_cfg
             .hydrogen_keys
@@ -73,6 +85,15 @@ impl K104StatusSink {
         self.local_slots = self.kb_cfg.local_keys.iter().filter_map(|k| key_slot(k)).collect();
         if self.local_slot_owner.len() != self.local_slots.len() {
             self.local_slot_owner = vec![None; self.local_slots.len()];
+        }
+        self.local_util_slots = self
+            .kb_cfg
+            .local_util_keys
+            .iter()
+            .filter_map(|k| key_slot(k))
+            .collect();
+        if self.local_util_slot_owner.len() != self.local_util_slots.len() {
+            self.local_util_slot_owner = vec![None; self.local_util_slots.len()];
         }
     }
 
@@ -98,6 +119,7 @@ impl K104StatusSink {
         let now = now_unix_sec.unwrap_or_else(now_unix);
         let mut neon_states: Vec<(String, &'static str)> = Vec::new();
         let mut argon_carbon_states: Vec<(String, &'static str)> = Vec::new();
+        let mut helium_states: Vec<(String, &'static str)> = Vec::new();
         let mut hydrogen_states: Vec<(String, &'static str)> = Vec::new();
         let mut items = local_items.clone();
 
@@ -159,11 +181,19 @@ impl K104StatusSink {
                 match Self::classify_cloud_bucket(&rec.model) {
                     "neon" => neon_states.push((rec.id.clone(), st)),
                     "argon_carbon" => argon_carbon_states.push((rec.id.clone(), st)),
+                    "helium" => helium_states.push((rec.id.clone(), st)),
                     _ => hydrogen_states.push((rec.id.clone(), st)),
                 }
             }
         }
 
+        for owner in &mut self.local_util_slot_owner {
+            if let Some(id) = owner.as_ref() {
+                if !items.contains_key(id) {
+                    *owner = None;
+                }
+            }
+        }
         for owner in &mut self.local_slot_owner {
             if let Some(id) = owner.as_ref() {
                 if !items.contains_key(id) {
@@ -173,15 +203,21 @@ impl K104StatusSink {
         }
 
         let mut assigned: HashSet<String> = self
-            .local_slot_owner
+            .local_util_slot_owner
             .iter()
+            .chain(self.local_slot_owner.iter())
             .filter_map(|o| o.clone())
             .collect();
-        for item_id in items.keys() {
+        for (item_id, st) in &items {
             if assigned.contains(item_id) {
                 continue;
             }
-            for slot in &mut self.local_slot_owner {
+            let target = if st == "ollama_util" && !self.local_util_slots.is_empty() {
+                &mut self.local_util_slot_owner
+            } else {
+                &mut self.local_slot_owner
+            };
+            for slot in target.iter_mut() {
                 if slot.is_none() {
                     *slot = Some(item_id.clone());
                     assigned.insert(item_id.clone());
@@ -192,6 +228,7 @@ impl K104StatusSink {
 
         if neon_states.is_empty()
             && argon_carbon_states.is_empty()
+            && helium_states.is_empty()
             && hydrogen_states.is_empty()
             && items.is_empty()
         {
@@ -209,8 +246,15 @@ impl K104StatusSink {
                     .then_with(|| a.0.cmp(&b.0))
             });
         }
+        if helium_states.len() > 1 {
+            helium_states.sort_by(|a, b| a.0.cmp(&b.0));
+        }
         if hydrogen_states.len() > 1 {
-            hydrogen_states.sort_by(|a, b| a.0.cmp(&b.0));
+            hydrogen_states.sort_by(|a, b| {
+                state_priority(b.1)
+                    .cmp(&state_priority(a.1))
+                    .then_with(|| a.0.cmp(&b.0))
+            });
         }
 
         for (&idx, (_, st)) in self.neon_slots.iter().zip(neon_states.iter()) {
@@ -223,12 +267,26 @@ impl K104StatusSink {
                 frame[idx] = c;
             }
         }
+        for (&idx, (_, st)) in self.helium_slots.iter().zip(helium_states.iter()) {
+            if let Some(c) = kb_state_color(st) {
+                frame[idx] = c;
+            }
+        }
         for (&idx, (_, st)) in self.hydrogen_slots.iter().zip(hydrogen_states.iter()) {
             if let Some(c) = kb_state_color(st) {
                 frame[idx] = c;
             }
         }
         for (&idx, owner) in self.local_slots.iter().zip(self.local_slot_owner.iter()) {
+            if let Some(id) = owner.as_ref() {
+                if let Some(st) = items.get(id) {
+                    if let Some(c) = kb_state_color(st) {
+                        frame[idx] = c;
+                    }
+                }
+            }
+        }
+        for (&idx, owner) in self.local_util_slots.iter().zip(self.local_util_slot_owner.iter()) {
             if let Some(id) = owner.as_ref() {
                 if let Some(st) = items.get(id) {
                     if let Some(c) = kb_state_color(st) {
