@@ -1,3 +1,12 @@
+mod ollama;
+#[cfg(test)]
+mod tests;
+
+pub use ollama::{
+    classify_ollama_state, extract_ollama_tool, is_ollama_done_state, is_ollama_state,
+    OllamaToolExtraction,
+};
+
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Read;
@@ -8,17 +17,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use ollama::{str_field, tool_result_has_error};
+
 pub const NOTIFICATION_TIMEOUT: f64 = 15.0;
 pub const STALE_AGENT_TIMEOUT: f64 = 45.0;
 pub const OLLAMA_STALE_TIMEOUT: f64 = 390.0;
-
-pub fn is_ollama_state(state: &str) -> bool {
-    matches!(state, "ollama_ram" | "ollama_fast" | "ollama_heavy" | "ollama_util")
-}
-
-pub fn is_ollama_done_state(state: &str) -> bool {
-    matches!(state, "local_done" | "local_error")
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ToolInfo {
@@ -51,193 +54,6 @@ fn now_unix() -> f64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs_f64())
         .unwrap_or(0.0)
-}
-
-fn parse_param_billions(model: &str) -> Option<f64> {
-    let lower = model.to_ascii_lowercase();
-    let bytes = lower.as_bytes();
-    for (idx, &b) in bytes.iter().enumerate() {
-        if b != b'b' || idx == 0 {
-            continue;
-        }
-        let after_ok = idx + 1 == bytes.len() || matches!(bytes[idx + 1], b':' | b'-' | b'_');
-        if !after_ok {
-            continue;
-        }
-        let mut start = idx;
-        while start > 0 && (bytes[start - 1].is_ascii_digit() || bytes[start - 1] == b'.') {
-            start -= 1;
-        }
-        if start == idx {
-            continue;
-        }
-        let before_ok = start == 0 || matches!(bytes[start - 1], b':' | b'-' | b'_');
-        if !before_ok {
-            continue;
-        }
-        if let Ok(val) = lower[start..idx].parse::<f64>() {
-            return Some(val);
-        }
-    }
-    None
-}
-
-pub fn classify_ollama_state(model: &str, offload: &str) -> &'static str {
-    let lower = model.to_ascii_lowercase();
-    if lower.contains("embed") || lower.contains("rerank") {
-        return "ollama_util";
-    }
-    if offload.trim().eq_ignore_ascii_case("ram") {
-        return "ollama_ram";
-    }
-    if let Some(b) = parse_param_billions(model) {
-        if b >= 20.0 {
-            return "ollama_heavy";
-        }
-    }
-    "ollama_fast"
-}
-
-fn value_as_obj(v: Option<&Value>) -> Map<String, Value> {
-    match v {
-        Some(Value::Object(m)) => m.clone(),
-        Some(Value::String(s)) => serde_json::from_str::<Map<String, Value>>(s).unwrap_or_default(),
-        _ => Map::new(),
-    }
-}
-
-fn str_field(map: &Map<String, Value>, keys: &[&str]) -> String {
-    for k in keys {
-        if let Some(Value::String(s)) = map.get(*k) {
-            return s.trim().to_string();
-        }
-    }
-    String::new()
-}
-
-pub struct OllamaToolExtraction {
-    pub tool: Option<String>,
-    pub model: String,
-    pub priority: String,
-    pub offload: String,
-    pub tool_call_id: String,
-    pub mcp_args: Map<String, Value>,
-}
-
-pub fn extract_ollama_tool(payload: &Map<String, Value>) -> OllamaToolExtraction {
-    let (tool_name, tool_call_id, args) = if let Some(Value::Object(tc)) = payload.get("toolCall") {
-        (
-            str_field(tc, &["name"]),
-            str_field(tc, &["id"]),
-            value_as_obj(tc.get("args")),
-        )
-    } else {
-        (
-            str_field(payload, &["toolName", "tool_name"]),
-            str_field(payload, &["toolCallId", "tool_call_id"]),
-            value_as_obj(
-                payload
-                    .get("toolInput")
-                    .or_else(|| payload.get("tool_input"))
-                    .or_else(|| payload.get("args")),
-            ),
-        )
-    };
-
-    let server_name = str_field(&args, &["ServerName", "serverName", "server_name"]);
-    if server_name == "local-ollama" {
-        let mcp_tool = str_field(&args, &["ToolName", "toolName", "tool_name"]);
-        let mcp_args = value_as_obj(args.get("Arguments").or_else(|| args.get("arguments")));
-        let model = str_field(&mcp_args, &["model"]);
-        let mut priority = str_field(&mcp_args, &["priority"]).to_ascii_lowercase();
-        if priority.is_empty() {
-            priority = "normal".to_string();
-        }
-        let mut offload = str_field(&mcp_args, &["offload"]).to_ascii_lowercase();
-        if offload.is_empty() {
-            offload = "auto".to_string();
-        }
-        return OllamaToolExtraction {
-            tool: Some(mcp_tool),
-            model,
-            priority,
-            offload,
-            tool_call_id,
-            mcp_args,
-        };
-    }
-
-    if let Some(rest) = tool_name.strip_prefix("mcp_local-ollama_") {
-        let mcp_tool = rest.trim().to_string();
-        let model = str_field(&args, &["model"]);
-        let mut priority = str_field(&args, &["priority"]).to_ascii_lowercase();
-        if priority.is_empty() {
-            priority = "normal".to_string();
-        }
-        let mut offload = str_field(&args, &["offload"]).to_ascii_lowercase();
-        if offload.is_empty() {
-            offload = "auto".to_string();
-        }
-        return OllamaToolExtraction {
-            tool: Some(mcp_tool),
-            model,
-            priority,
-            offload,
-            tool_call_id,
-            mcp_args: args,
-        };
-    }
-
-    OllamaToolExtraction {
-        tool: None,
-        model: String::new(),
-        priority: "normal".to_string(),
-        offload: "auto".to_string(),
-        tool_call_id,
-        mcp_args: Map::new(),
-    }
-}
-
-fn tool_result_has_error(payload: &Map<String, Value>) -> bool {
-    let is_truthy = |v: Option<&Value>| -> bool {
-        match v {
-            Some(Value::Bool(b)) => *b,
-            Some(Value::String(s)) => !s.is_empty(),
-            Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0) != 0.0,
-            Some(Value::Object(_)) | Some(Value::Array(_)) => true,
-            _ => false,
-        }
-    };
-
-    if is_truthy(payload.get("isError")) || is_truthy(payload.get("error")) {
-        return true;
-    }
-
-    match payload.get("toolResult") {
-        Some(Value::String(s)) => s.trim_start().starts_with("Error:"),
-        Some(Value::Object(tr)) => {
-            if is_truthy(tr.get("isError")) {
-                return true;
-            }
-            for field in ["text", "content", "message"] {
-                match tr.get(field) {
-                    Some(Value::String(s)) if s.trim_start().starts_with("Error:") => return true,
-                    Some(Value::Array(items)) => {
-                        for item in items {
-                            if let Some(Value::String(t)) = item.get("text") {
-                                if t.trim_start().starts_with("Error:") {
-                                    return true;
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            false
-        }
-        _ => false,
-    }
 }
 
 pub fn default_status_dir() -> PathBuf {
@@ -541,109 +357,4 @@ pub fn run_hook_cli(args: &[String]) -> i32 {
     let resp = run_hook(hook_arg, &raw_in, None, None);
     println!("{resp}");
     0
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn temp_dir(name: &str) -> PathBuf {
-        let p = std::env::temp_dir().join(format!("agent-status-test-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&p);
-        fs::create_dir_all(&p).unwrap();
-        p
-    }
-
-    #[test]
-    fn classify_ollama_states() {
-        assert_eq!(classify_ollama_state("embed-gemma", "auto"), "ollama_util");
-        assert_eq!(classify_ollama_state("rerank-bge", "ram"), "ollama_util");
-        assert_eq!(classify_ollama_state("qwen3.5-4b", "ram"), "ollama_ram");
-        assert_eq!(classify_ollama_state("qwen3.8-27b", "auto"), "ollama_heavy");
-        assert_eq!(classify_ollama_state("gemma4-12b", "auto"), "ollama_fast");
-    }
-
-    #[test]
-    fn embed_rerank_and_decide_hooks() {
-        let dir = temp_dir("util");
-        let embed_pre = r#"{"conversationId":"conv-u","modelName":"gemini-helium-medium","toolCall":{"id":"e1","name":"call_mcp_tool","args":{"ServerName":"local-ollama","ToolName":"ollama_embed","Arguments":{"model":"embed-gemma"}}}}"#;
-        run_hook("pre_tool", embed_pre, Some(&dir), Some(3000.0));
-        let rerank_pre = r#"{"conversationId":"conv-u","toolCall":{"id":"r1","name":"mcp_local-ollama_ollama_rerank","args":{"model":"rerank-bge"}}}"#;
-        run_hook("pre_tool", rerank_pre, Some(&dir), Some(3001.0));
-        let decide_pre = r#"{"conversationId":"conv-u","toolCall":{"id":"d1","name":"mcp_local-ollama_ollama_decide","args":{"model":"qwen3.5-4b"}}}"#;
-        run_hook("pre_tool", decide_pre, Some(&dir), Some(3002.0));
-
-        let data: ConvStatusFile =
-            serde_json::from_str(&fs::read_to_string(dir.join("conv-u.json")).unwrap()).unwrap();
-        assert_eq!(data.active_tools["e1"].state, "ollama_util");
-        assert_eq!(data.active_tools["r1"].state, "ollama_util");
-        assert_eq!(data.active_tools["d1"].state, "ollama_fast");
-
-        for id in ["e1", "r1", "d1"] {
-            let post = format!(r#"{{"conversationId":"conv-u","toolCall":{{"id":"{id}","name":"call_mcp_tool","args":{{}}}},"toolResult":{{"text":"ok"}}}}"#);
-            run_hook("post_tool", &post, Some(&dir), Some(3003.0));
-        }
-        let data: ConvStatusFile =
-            serde_json::from_str(&fs::read_to_string(dir.join("conv-u.json")).unwrap()).unwrap();
-        assert_eq!(data.active_tools["e1"].state, "local_done");
-        assert_eq!(data.active_tools["r1"].state, "local_done");
-        assert_eq!(data.active_tools["d1"].state, "local_done");
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn pre_post_tool_and_error_detection() {
-        let dir = temp_dir("err");
-        let pre = r#"{"conversationId":"conv-1","modelName":"Neon","toolCall":{"id":"call-1","name":"call_mcp_tool","args":{"ServerName":"local-ollama","ToolName":"ollama_run","Arguments":{"model":"qwen3.8-27b","offload":"auto"}}}}"#;
-        let resp = run_hook("pre_tool", pre, Some(&dir), Some(1000.0));
-        assert_eq!(resp, serde_json::json!({"decision": "allow"}));
-
-        let data: ConvStatusFile =
-            serde_json::from_str(&fs::read_to_string(dir.join("conv-1.json")).unwrap()).unwrap();
-        assert_eq!(data.state, "running");
-        assert_eq!(data.active_tools["call-1"].state, "ollama_heavy");
-
-        let post = r#"{"conversationId":"conv-1","toolCall":{"id":"call-1","name":"call_mcp_tool","args":{}},"toolResult":{"text":"Error: connection refused"}}"#;
-        run_hook("post_tool", post, Some(&dir), Some(1002.0));
-        let data: ConvStatusFile =
-            serde_json::from_str(&fs::read_to_string(dir.join("conv-1.json")).unwrap()).unwrap();
-        assert_eq!(data.state, "error");
-        assert_eq!(data.active_tools["call-1"].state, "local_error");
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn ollama_batch_and_stop_user_canceled() {
-        let dir = temp_dir("batch");
-        let batch = r#"{"conversationId":"conv-2","toolCall":{"id":"batch-1","name":"mcp_local-ollama_ollama_batch","args":{"requests":[{"model":"qwen3.5-4b","offload":"ram"},{"model":"qwen3.8-27b","offload":"auto"}]}}}"#;
-        run_hook("pre_tool", batch, Some(&dir), Some(2000.0));
-        let data: ConvStatusFile =
-            serde_json::from_str(&fs::read_to_string(dir.join("conv-2.json")).unwrap()).unwrap();
-        assert_eq!(data.active_tools["batch-1:0"].state, "ollama_ram");
-        assert_eq!(data.active_tools["batch-1:1"].state, "ollama_heavy");
-
-        let cancel = r#"{"conversationId":"conv-2","terminationReason":"USER_CANCELED"}"#;
-        run_hook("done", cancel, Some(&dir), Some(2001.0));
-        let data: ConvStatusFile =
-            serde_json::from_str(&fs::read_to_string(dir.join("conv-2.json")).unwrap()).unwrap();
-        assert_eq!(data.state, "idle");
-        assert!(data.active_tools.is_empty());
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn stale_tool_pruning() {
-        let dir = temp_dir("prune");
-        run_hook(
-            "pre_tool",
-            r#"{"conversationId":"conv-3","toolCall":{"id":"t1","name":"read_file","args":{}}}"#,
-            Some(&dir),
-            Some(100.0),
-        );
-        run_hook("running", r#"{"conversationId":"conv-3"}"#, Some(&dir), Some(200.0));
-        let data: ConvStatusFile =
-            serde_json::from_str(&fs::read_to_string(dir.join("conv-3.json")).unwrap()).unwrap();
-        assert!(data.active_tools.is_empty());
-        let _ = fs::remove_dir_all(&dir);
-    }
 }
